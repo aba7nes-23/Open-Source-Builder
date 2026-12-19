@@ -38,6 +38,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BuilderStatus"
+        "401":
+          description: Authentication required
   /builds:
     post:
       operationId: createBuild
@@ -58,6 +60,10 @@ paths:
                 $ref: "#/components/schemas/Build"
         "400":
           description: Invalid project archive
+        "401":
+          description: Authentication required
+        "429":
+          description: Build limit reached
     get:
       operationId: listBuilds
       tags: [builder]
@@ -71,6 +77,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Build"
+        "401":
+          description: Authentication required
   /builds/{buildId}:
     get:
       operationId: getBuild
@@ -93,6 +101,8 @@ paths:
                 $ref: "#/components/schemas/Build"
         "404":
           description: Build not found
+        "401":
+          description: Authentication required
   /builds/{buildId}/cancel:
     post:
       operationId: cancelBuild
@@ -115,6 +125,8 @@ paths:
                 $ref: "#/components/schemas/Build"
         "404":
           description: Build not found
+        "401":
+          description: Authentication required
   /builds/{buildId}/apk:
     get:
       operationId: downloadBuildApk
@@ -133,6 +145,8 @@ paths:
           description: Redirect to a short-lived private artifact download
         "404":
           description: APK not available
+        "401":
+          description: Authentication required
 components:
   schemas:
     HealthStatus:

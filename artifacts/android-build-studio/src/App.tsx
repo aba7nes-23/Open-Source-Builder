@@ -1,5 +1,8 @@
 import { type DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { ClerkProvider, Show, SignIn, SignUp, useClerk, useUser } from '@clerk/react';
+import { publishableKeyFromHost } from '@clerk/react/internal';
+import { shadcn } from '@clerk/themes';
 import {
   useCancelBuild,
   useCreateBuild,
@@ -14,12 +17,14 @@ import type { Build, GuiSpec } from '@workspace/api-client-react';
 import {
   AlertCircle,
   ArrowDownToLine,
+  ArrowRight,
   ArrowUpFromLine,
   Check,
   ChevronRight,
   CircleHelp,
   Clock3,
   Code2,
+  CircleCheck,
   FileArchive,
   FolderGit2,
   Github,
@@ -32,13 +37,78 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { Route, Switch, Router as WouterRouter } from 'wouter';
+import { Redirect, Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import NotFound from '@/pages/not-found';
 import './index.css';
 
 const queryClient = new QueryClient();
 const MAX_ARCHIVE_BYTES = 30 * 1024 * 1024;
 const ACTIVE_STATUSES = new Set(['queued', 'running']);
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
+const clerkPubKey = publishableKeyFromHost(
+  window.location.hostname,
+  import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
+);
+const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
+
+function stripBase(path: string): string {
+  return basePath && path.startsWith(basePath)
+    ? path.slice(basePath.length) || '/'
+    : path;
+}
+
+if (!clerkPubKey) {
+  throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY in .env file');
+}
+
+const clerkAppearance = {
+  theme: shadcn,
+  cssLayerName: 'clerk',
+  options: {
+    logoPlacement: 'inside' as const,
+    logoLinkUrl: basePath || '/',
+    logoImageUrl: `${window.location.origin}${basePath}/logo.svg`,
+  },
+  variables: {
+    colorPrimary: '#347652',
+    colorForeground: '#252d37',
+    colorMutedForeground: '#626d67',
+    colorDanger: '#a84f42',
+    colorBackground: '#fbfaf6',
+    colorInput: '#fffefa',
+    colorInputForeground: '#252d37',
+    colorNeutral: '#252d37',
+    fontFamily: "'DM Sans', sans-serif",
+    borderRadius: '0.55rem',
+  },
+  elements: {
+    rootBox: 'w-full flex justify-center',
+    cardBox: 'bg-[#fbfaf6] rounded-2xl w-[440px] max-w-full overflow-hidden border border-[#e2ddd2] shadow-xl',
+    card: '!shadow-none !border-0 !bg-transparent !rounded-none',
+    footer: '!shadow-none !border-0 !bg-transparent !rounded-none',
+    headerTitle: 'text-[#252d37] font-bold',
+    headerSubtitle: 'text-[#626d67]',
+    socialButtonsBlockButtonText: 'text-[#252d37] font-semibold',
+    formFieldLabel: 'text-[#3d4943] font-semibold',
+    footerActionLink: 'text-[#286342] font-semibold',
+    footerActionText: 'text-[#626d67]',
+    dividerText: 'text-[#69736d]',
+    identityPreviewEditButton: 'text-[#286342]',
+    formFieldSuccessText: 'text-[#286342]',
+    alertText: 'text-[#8f4036]',
+    logoBox: 'mb-2',
+    logoImage: 'max-h-10',
+    socialButtonsBlockButton: 'border-[#d8ddd4] bg-[#fffefa] hover:bg-[#f2f3eb]',
+    formButtonPrimary: 'bg-[#347652] hover:bg-[#286342] text-[#fffdf7] font-semibold',
+    formFieldInput: 'border-[#d8ddd4] bg-[#fffefa] text-[#252d37]',
+    footerAction: 'text-[#626d67]',
+    dividerLine: 'bg-[#deddd4]',
+    alert: 'border-[#ead0c9] bg-[#f8eeea]',
+    otpCodeFieldInput: 'border-[#d8ddd4] bg-[#fffefa] text-[#252d37]',
+    formFieldRow: 'text-[#252d37]',
+    main: 'text-[#252d37]',
+  },
+};
 
 function formatBytes(bytes: number) {
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -108,6 +178,8 @@ function inspectArchive(file: File) {
 
 function AppHome() {
   const queryClient = useQueryClient();
+  const { user } = useUser();
+  const { signOut } = useClerk();
   const fileInput = useRef<HTMLInputElement>(null);
   const [archive, setArchive] = useState<File | null>(null);
   const [projectName, setProjectName] = useState('');
@@ -255,7 +327,14 @@ function AppHome() {
         <header className="topbar">
           <div className="mobile-brand"><div className="brand-mark"><Code2 size={16} /></div>Build Studio</div>
           <div className="topbar-left"><span className="topbar-dot" />Project workspace <ChevronRight size={13} /> New build</div>
-          <div className="topbar-right"><ShieldCheck size={14} /> ISOLATED BUILDER</div>
+          <div className="topbar-right">
+            <span className="builder-label"><ShieldCheck size={14} /> ISOLATED BUILDER</span>
+            <span className="account-chip" data-testid="text-user-identity">
+              <span className="account-avatar">{(user?.firstName || user?.primaryEmailAddress?.emailAddress || 'M').slice(0, 1).toUpperCase()}</span>
+              <span className="account-name">{user?.firstName || user?.primaryEmailAddress?.emailAddress || 'Maintainer'}</span>
+            </span>
+            <button className="signout-button" type="button" data-testid="button-sign-out" onClick={() => void signOut({ redirectUrl: basePath || '/' })}>Sign out</button>
+          </div>
         </header>
         <div className="content-wrap">
           <div className="page-head">
@@ -401,12 +480,152 @@ function BuildRow({ build, onSelect, selected }: { build: Build; onSelect: () =>
   </div>;
 }
 
+function PublicHome() {
+  const [, setLocation] = useLocation();
+  return (
+    <main className="public-page">
+      <nav className="public-nav" aria-label="Main navigation">
+        <div className="public-brand"><span className="brand-mark"><Code2 size={19} /></span><span>Build Studio</span></div>
+        <div className="public-nav-actions">
+          <button className="nav-signin" type="button" data-testid="button-public-sign-in" onClick={() => setLocation('/sign-in')}>Sign in</button>
+          <button className="nav-start" type="button" data-testid="button-public-sign-up" onClick={() => setLocation('/sign-up')}>Get started <ArrowRight size={14} /></button>
+        </div>
+      </nav>
+
+      <section className="public-hero">
+        <div className="hero-copy">
+          <div className="public-eyebrow"><span className="eyebrow-rule" /> ANDROID BUILDS, WITHOUT THE SETUP</div>
+          <h1>Your source.<br /><em>One installable</em><br />Android app.</h1>
+          <p className="hero-deck">A hosted build bench for open-source Android maintainers. Inspect a source ZIP, add a starter screen when it’s missing, and get an APK from a private workflow.</p>
+          <div className="hero-actions">
+            <button className="hero-primary" type="button" data-testid="button-hero-start" onClick={() => setLocation('/sign-up')}>Open your workbench <ArrowRight size={16} /></button>
+            <button className="hero-secondary" type="button" data-testid="button-hero-sign-in" onClick={() => setLocation('/sign-in')}>I have an account</button>
+          </div>
+          <div className="hero-proof"><ShieldCheck size={15} /><span>Private by default</span><i /> <span>No local Android toolchain needed</span></div>
+        </div>
+        <div className="hero-art" aria-label="Build workflow preview" data-testid="content-build-preview">
+          <div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
+          <div className="preview-window">
+            <div className="preview-window-top"><div className="window-dots"><i /><i /><i /></div><span>BUILD / 001</span><span className="window-ready"><b /> READY</span></div>
+            <div className="preview-window-body">
+              <div className="preview-sidebar"><div className="preview-mini-mark"><Code2 size={14} /></div><span className="mini-active" /><span /><span /></div>
+              <div className="preview-console">
+                <div className="console-overline">SOURCE ARCHIVE <span>01</span></div>
+                <div className="archive-card"><FileArchive size={19} /><div><strong>pocket-garden.zip</strong><small>18.4 MB · inspected locally</small></div><CircleCheck size={16} /></div>
+                <div className="console-overline starter-overline">BUILD PIPELINE <span>02—04</span></div>
+                <div className="pipeline-line"><i className="pipeline-node complete"><Check size={10} /></i><div><strong>Starter screen</strong><small>Existing Android UI preserved</small></div><span>CHECKED</span></div>
+                <div className="pipeline-line"><i className="pipeline-node complete"><Check size={10} /></i><div><strong>Dependencies</strong><small>Gradle readiness confirmed</small></div><span>READY</span></div>
+                <div className="pipeline-line"><i className="pipeline-node final-node"><Hammer size={11} /></i><div><strong>Hosted workflow</strong><small>Private GitHub Actions runner</small></div><span>QUEUED</span></div>
+                <div className="apk-card"><div className="apk-symbol"><Smartphone size={18} /></div><div><strong>Installable build</strong><small>APK bundle, ready to download</small></div><ArrowRight size={15} /></div>
+              </div>
+            </div>
+          </div>
+          <div className="art-stamp"><span>FROM SOURCE</span><strong>TO<br />DEVICE</strong><i><ArrowRight size={15} /></i></div>
+          <div className="art-caption"><span>WORKFLOW 01</span><span>OPEN SOURCE → ANDROID</span></div>
+        </div>
+      </section>
+
+      <div className="public-ribbon">
+        <span>FOR THE PEOPLE WHO KEEP ANDROID OPEN</span>
+        <div><span>Inspect</span><i /> <span>Prepare</span><i /> <span>Build</span><i /> <span>Install</span></div>
+      </div>
+
+      <section className="public-process" id="how-it-works">
+        <div className="section-intro">
+          <div className="public-eyebrow"><span className="eyebrow-rule" /> THE SHORT ROUTE</div>
+          <h2>From archive<br />to <em>in-hand.</em></h2>
+          <p>Keep your attention on the project—not on getting a build machine ready.</p>
+        </div>
+        <div className="process-steps">
+          <article className="process-step"><span className="step-index">01</span><div className="step-icon"><ArrowUpFromLine size={18} /></div><h3>Bring the source</h3><p>Choose a ZIP of the Android project. We inspect its directory names in your browser before sending it to a build.</p><span className="step-note">ZIP · UP TO 30 MB</span></article>
+          <article className="process-step"><span className="step-index">02</span><div className="step-icon"><Code2 size={18} /></div><h3>Fill the missing piece</h3><p>If there’s no Android UI yet, define a simple launch screen. Existing layouts and Compose screens stay untouched.</p><span className="step-note">OPTIONAL STARTER SCREEN</span></article>
+          <article className="process-step"><span className="step-index">03</span><div className="step-icon"><Hammer size={18} /></div><h3>Build in the cloud</h3><p>A private hosted workflow checks dependencies and runs the Android build—no SDK installation on your machine.</p><span className="step-note">ISOLATED WORKFLOW</span></article>
+        </div>
+      </section>
+
+      <section className="public-assurance">
+        <div className="assurance-mark"><ShieldCheck size={21} /></div>
+        <div><div className="public-eyebrow">SOURCE STAYS YOURS</div><h2>Built for maintainers.<br /><em>Careful with your code.</em></h2></div>
+        <div className="assurance-copy"><p>Your ZIP is inspected locally to identify whether a starter UI may be needed. Build execution happens in a private workflow; the source and logs stay in its private GitHub repository.</p><div><LockKeyhole size={14} /> Private by default, from upload to artifact.</div></div>
+      </section>
+
+      <section className="public-final">
+        <div className="final-gridmark" aria-hidden="true" />
+        <div className="final-copy"><div className="public-eyebrow"><span className="eyebrow-rule" /> READY WHEN YOU ARE</div><h2>Give that project<br />a way to <em>run.</em></h2><p>Start with the source archive you already have.</p></div>
+        <button type="button" className="hero-primary final-cta" data-testid="button-final-start" onClick={() => setLocation('/sign-up')}>Create your workspace <ArrowRight size={16} /></button>
+      </section>
+
+      <footer className="public-footer"><div className="public-brand"><span className="brand-mark"><Code2 size={17} /></span><span>Build Studio</span></div><span>OPEN-SOURCE ANDROID BUILD WORKBENCH</span><button type="button" data-testid="button-footer-sign-in" onClick={() => setLocation('/sign-in')}>Sign in <ArrowRight size={13} /></button></footer>
+    </main>
+  );
+}
+
+function HomeRedirect() {
+  return <><Show when="signed-in"><Redirect to="/workspace" /></Show><Show when="signed-out"><PublicHome /></Show></>;
+}
+
+function WorkspaceRoute() {
+  return <><Show when="signed-in"><AppHome /></Show><Show when="signed-out"><Redirect to="/" /></Show></>;
+}
+
+function SignInPage() {
+  return <div className="auth-page"><div className="auth-backdrop" /><div className="auth-heading"><span className="brand-mark"><Code2 size={17} /></span><span>Build Studio</span></div><Show when="signed-in"><Redirect to="/workspace" /></Show><Show when="signed-out"><SignIn routing="path" path={`${basePath}/sign-in`} signUpUrl={`${basePath}/sign-up`} /></Show></div>;
+}
+
+function SignUpPage() {
+  return <div className="auth-page"><div className="auth-backdrop" /><div className="auth-heading"><span className="brand-mark"><Code2 size={17} /></span><span>Build Studio</span></div><Show when="signed-in"><Redirect to="/workspace" /></Show><Show when="signed-out"><SignUp routing="path" path={`${basePath}/sign-up`} signInUrl={`${basePath}/sign-in`} /></Show></div>;
+}
+
+function ClerkQueryClientCacheInvalidator() {
+  const { addListener } = useClerk();
+  const client = useQueryClient();
+  const prevUserIdRef = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    const unsubscribe = addListener(({ user }) => {
+      const userId = user?.id ?? null;
+      if (prevUserIdRef.current !== undefined && prevUserIdRef.current !== userId) {
+        client.clear();
+      }
+      prevUserIdRef.current = userId;
+    });
+    return unsubscribe;
+  }, [addListener, client]);
+
+  return null;
+}
+
 function Router() {
-  return <Switch><Route path="/" component={AppHome} /><Route component={NotFound} /></Switch>;
+  return <><ClerkQueryClientCacheInvalidator /><Switch>
+    <Route path="/" component={HomeRedirect} />
+    <Route path="/workspace" component={WorkspaceRoute} />
+    <Route path="/sign-in/*?" component={SignInPage} />
+    <Route path="/sign-up/*?" component={SignUpPage} />
+    <Route component={NotFound} />
+  </Switch></>;
+}
+
+function ClerkProviderWithRoutes() {
+  const [, setLocation] = useLocation();
+  return <ClerkProvider
+    publishableKey={clerkPubKey}
+    proxyUrl={clerkProxyUrl}
+    appearance={clerkAppearance}
+    signInUrl={`${basePath}/sign-in`}
+    signUpUrl={`${basePath}/sign-up`}
+    localization={{
+      signIn: { start: { title: 'Welcome back', subtitle: 'Pick up where your Android project left off.' } },
+      signUp: { start: { title: 'Build your next release', subtitle: 'Create a workspace for your open-source Android builds.' } },
+    }}
+    routerPush={(to) => setLocation(stripBase(to))}
+    routerReplace={(to) => setLocation(stripBase(to), { replace: true })}
+  >
+    <QueryClientProvider client={queryClient}><TooltipProvider><ErrorBoundary><Router /></ErrorBoundary></TooltipProvider></QueryClientProvider>
+  </ClerkProvider>;
 }
 
 function App() {
-  return <QueryClientProvider client={queryClient}><TooltipProvider><WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><ErrorBoundary><Router /></ErrorBoundary></WouterRouter></TooltipProvider></QueryClientProvider>;
+  return <WouterRouter base={basePath}><ClerkProviderWithRoutes /></WouterRouter>;
 }
 
 export default App;

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { ReplitConnectors, type Connection } from "@replit/connectors-sdk";
 import {
   CancelBuildParams,
@@ -12,12 +12,23 @@ import {
   ListBuildsResponse,
 } from "@workspace/api-zod";
 import { Router, type IRouter, type Response } from "express";
-import { buildRateLimit } from "../middlewares/buildRateLimit";
+import { getAuthenticatedUserId, requireAuth } from "../middlewares/auth";
+import { userBuildRateLimit } from "../middlewares/buildRateLimit";
 
 const router: IRouter = Router();
+router.use(requireAuth);
+
 const connectorName = "github-source-control";
 const repoPrefix = "build-studio-";
 const maxArchiveBytes = 30 * 1024 * 1024;
+
+function buildOwnerTag(userId: string) {
+  return createHash("sha256").update(userId).digest("hex").slice(0, 32);
+}
+
+function buildDescriptionPrefix(userId: string) {
+  return `Build Studio | owner:${buildOwnerTag(userId)} | `;
+}
 
 type GithubContext = {
   client: ReplitConnectors;
@@ -400,8 +411,12 @@ function workflowGuiString() {
   return prepareGuiScript;
 }
 
-function projectDisplayName(description: string | null | undefined, fallback: string) {
-  const prefix = "Build Studio | ";
+function projectDisplayName(
+  description: string | null | undefined,
+  fallback: string,
+  userId: string,
+) {
+  const prefix = buildDescriptionPrefix(userId);
   return description?.startsWith(prefix)
     ? description.slice(prefix.length, prefix.length + 60)
     : fallback;
@@ -421,6 +436,7 @@ function buildStatus(run?: GithubRun): "queued" | "running" | "success" | "failu
 async function getRepoBuild(
   context: GithubContext,
   repoName: string,
+  userId: string,
 ): Promise<{
   repo: GithubRepo;
   run?: GithubRun;
@@ -434,7 +450,7 @@ async function getRepoBuild(
     context,
     `/repos/${owner}/${encodeURIComponent(repoName)}`,
   );
-  if (!repo.private || !repo.description?.startsWith("Build Studio | ")) {
+  if (!repo.private || !repo.description?.startsWith(buildDescriptionPrefix(userId))) {
     throw new GithubApiError(404, "Build not found.");
   }
 
@@ -446,7 +462,7 @@ async function getRepoBuild(
   const status = buildStatus(run);
   const response = GetBuildResponse.parse({
     id: repo.name,
-    projectName: projectDisplayName(repo.description, repo.name),
+    projectName: projectDisplayName(repo.description, repo.name, userId),
     status,
     createdAt: repo.created_at,
     repositoryUrl: repo.html_url,
@@ -479,33 +495,11 @@ function handleError(res: Response, error: unknown) {
   apiError(res, 502, "The hosted build service could not be reached.");
 }
 
-function noProductionBuilds(res: Response) {
-  if (process.env.NODE_ENV === "production") {
-    apiError(
-      res,
-      403,
-      "Hosted builds are disabled in published apps until owner-only access is configured.",
-    );
-    return true;
-  }
-  return false;
-}
-
 router.get("/builder/status", async (req, res) => {
-  if (process.env.NODE_ENV === "production") {
-    res.json(
-      GetBuilderStatusResponse.parse({
-        ready: false,
-        provider: "github-actions",
-        account: null,
-      }),
-    );
-    return;
-  }
   try {
     const context = await getGithubContext();
     const result = GetBuilderStatusResponse.parse({
-      ready: process.env.NODE_ENV !== "production",
+      ready: true,
       provider: "github-actions",
       account: context.owner,
     });
@@ -534,12 +528,12 @@ router.get("/builder/status", async (req, res) => {
   }
 });
 
-router.post("/builds", async (req, res) => {
-  if (noProductionBuilds(res)) return;
+router.post("/builds", userBuildRateLimit, async (req, res) => {
 
   let repoName = "";
   let context: GithubContext | undefined;
   try {
+    const userId = getAuthenticatedUserId(res);
     const input = CreateBuildBody.parse(req.body);
     if (
       !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
@@ -568,7 +562,7 @@ router.post("/builds", async (req, res) => {
       "POST",
       {
         name: repoName,
-        description: `Build Studio | ${input.projectName.replace(/[\r\n]/g, " ").slice(0, 60)}`,
+        description: `${buildDescriptionPrefix(userId)}${input.projectName.replace(/[\r\n]/g, " ").slice(0, 60)}`,
         private: true,
         auto_init: true,
       },
@@ -670,8 +664,8 @@ router.post("/builds", async (req, res) => {
 });
 
 router.get("/builds", async (req, res) => {
-  if (noProductionBuilds(res)) return;
   try {
+    const userId = getAuthenticatedUserId(res);
     const context = await getGithubContext();
     const repositories = await githubRequest<GithubRepo[]>(
       context,
@@ -682,11 +676,11 @@ router.get("/builds", async (req, res) => {
         (repo) =>
           repo.name.startsWith(repoPrefix) &&
           repo.private &&
-          repo.description?.startsWith("Build Studio | "),
+          repo.description?.startsWith(buildDescriptionPrefix(userId)),
       )
       .slice(0, 10);
     const builds = await Promise.all(
-      buildRepos.map(async (repo) => (await getRepoBuild(context, repo.name)).response),
+      buildRepos.map(async (repo) => (await getRepoBuild(context, repo.name, userId)).response),
     );
     res.json(ListBuildsResponse.parse(builds));
   } catch (error) {
@@ -698,11 +692,11 @@ router.get("/builds", async (req, res) => {
 });
 
 router.get("/builds/:buildId", async (req, res) => {
-  if (noProductionBuilds(res)) return;
   try {
+    const userId = getAuthenticatedUserId(res);
     const { buildId } = GetBuildParams.parse(req.params);
     const context = await getGithubContext();
-    const result = await getRepoBuild(context, buildId);
+    const result = await getRepoBuild(context, buildId, userId);
     res.json(result.response);
   } catch (error) {
     handleError(res, error);
@@ -710,11 +704,11 @@ router.get("/builds/:buildId", async (req, res) => {
 });
 
 router.post("/builds/:buildId/cancel", async (req, res) => {
-  if (noProductionBuilds(res)) return;
   try {
+    const userId = getAuthenticatedUserId(res);
     const { buildId } = CancelBuildParams.parse(req.params);
     const context = await getGithubContext();
-    const { repo, run, response } = await getRepoBuild(context, buildId);
+    const { repo, run, response } = await getRepoBuild(context, buildId, userId);
     if (run && ["queued", "in_progress", "waiting", "requested"].includes(run.status)) {
       await githubRequest(
         context,
@@ -735,11 +729,11 @@ router.post("/builds/:buildId/cancel", async (req, res) => {
 });
 
 router.get("/builds/:buildId/apk", async (req, res) => {
-  if (noProductionBuilds(res)) return;
   try {
+    const userId = getAuthenticatedUserId(res);
     const { buildId } = DownloadBuildApkParams.parse(req.params);
     const context = await getGithubContext();
-    const { repo, run, response } = await getRepoBuild(context, buildId);
+    const { repo, run, response } = await getRepoBuild(context, buildId, userId);
     if (response.status !== "success" || !run) {
       apiError(res, 404, "The APK is not available yet.");
       return;
