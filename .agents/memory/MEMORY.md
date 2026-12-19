@@ -1,0 +1,1 @@
+- [GitHub connector runtime](github-connector-runtime.md) — the API service must use the workspace-scoped connector client to reach its configured GitHub connection.

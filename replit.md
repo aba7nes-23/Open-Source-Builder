@@ -1,10 +1,11 @@
-# [Project name]
+# Build Studio
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+Build Studio inspects Android source ZIPs, can add a starter screen, and runs APK builds through private GitHub Actions workflows.
 
 ## Run & Operate
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
+- `pnpm --filter @workspace/api-server run dev` — run the API server (port 8080)
+- `pnpm --filter @workspace/android-build-studio run dev` — run the Build Studio web app
 - `pnpm run typecheck` — full typecheck across all packages
 - `pnpm run build` — typecheck + build all packages
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
@@ -22,15 +23,20 @@ _Replace the heading above with the project's name, and this line with one sente
 
 ## Where things live
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/android-build-studio/` — Build Studio web interface and theme
+- `artifacts/api-server/src/routes/builds.ts` — GitHub Actions build orchestration and archive preparation
+- `lib/api-spec/openapi.yaml` — shared API contract and generated client source
 
 ## Architecture decisions
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
+- Uploaded ZIP files are sent to private GitHub repositories and built on isolated GitHub-hosted runners; the app server never runs project code.
+- The build workflow resolves Gradle dependencies and required Android SDK components before calling `assembleDebug`.
+- Production build routes remain disabled until owner-only access control is configured.
 
 ## Product
 
-_Describe the high-level user-facing capabilities of this app once they exist._
+- Inspect Android ZIP archives locally, add a generated Java starter screen when needed, monitor build status, and download the APK bundle.
+- Private build repositories retain source and workflow logs; delete the repository from GitHub when the build is no longer needed.
 
 ## User preferences
 
@@ -38,7 +44,8 @@ _Populate as you build — explicit user instructions worth remembering across s
 
 ## Gotchas
 
-_Populate as you build — sharp edges, "always run X before Y" rules._
+- Builds require the connected GitHub account and a valid Android Gradle project with `gradlew`.
+- GitHub Actions stores the APK inside a ZIP artifact; extract the APK after downloading the bundle.
 
 ## Pointers
 

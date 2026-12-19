@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: builder
+    description: Android project analysis and hosted builds
 paths:
   /healthz:
     get:
@@ -24,6 +26,113 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /builder/status:
+    get:
+      operationId: getBuilderStatus
+      tags: [builder]
+      summary: Check hosted build availability
+      responses:
+        "200":
+          description: Builder status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuilderStatus"
+  /builds:
+    post:
+      operationId: createBuild
+      tags: [builder]
+      summary: Create an isolated Android build
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildInput"
+      responses:
+        "202":
+          description: Build queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Build"
+        "400":
+          description: Invalid project archive
+    get:
+      operationId: listBuilds
+      tags: [builder]
+      summary: List recent builds
+      responses:
+        "200":
+          description: Recent builds
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Build"
+  /builds/{buildId}:
+    get:
+      operationId: getBuild
+      tags: [builder]
+      summary: Get build progress
+      parameters:
+        - name: buildId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+      responses:
+        "200":
+          description: Build progress
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Build"
+        "404":
+          description: Build not found
+  /builds/{buildId}/cancel:
+    post:
+      operationId: cancelBuild
+      tags: [builder]
+      summary: Cancel a queued or running build
+      parameters:
+        - name: buildId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+      responses:
+        "200":
+          description: Build cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Build"
+        "404":
+          description: Build not found
+  /builds/{buildId}/apk:
+    get:
+      operationId: downloadBuildApk
+      tags: [builder]
+      summary: Download the APK from the hosted build artifact
+      parameters:
+        - name: buildId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+      responses:
+        "302":
+          description: Redirect to a short-lived private artifact download
+        "404":
+          description: APK not available
 components:
   schemas:
     HealthStatus:
@@ -33,4 +142,71 @@ components:
           type: string
       required:
         - status
+    BuilderStatus:
+      type: object
+      required: [ready, provider, account]
+      properties:
+        ready:
+          type: boolean
+        provider:
+          type: string
+          enum: [github-actions]
+        account:
+          type: ["string", "null"]
+    BuildInput:
+      type: object
+      required: [projectName, archiveBase64]
+      properties:
+        projectName:
+          type: string
+          minLength: 1
+          maxLength: 60
+        archiveBase64:
+          type: string
+          minLength: 1
+          maxLength: 40000000
+          description: Base64-encoded ZIP, limited to 30 MB before encoding.
+        generatedGui:
+          $ref: "#/components/schemas/GuiSpec"
+    GuiSpec:
+      type: object
+      required: [appName, headline, buttonLabel, accentColor]
+      properties:
+        appName:
+          type: string
+          minLength: 1
+          maxLength: 60
+        headline:
+          type: string
+          minLength: 1
+          maxLength: 120
+        buttonLabel:
+          type: string
+          minLength: 1
+          maxLength: 40
+        accentColor:
+          type: string
+          pattern: "^#[0-9a-fA-F]{6}$"
+    Build:
+      type: object
+      required: [id, projectName, status, createdAt, repositoryUrl, runUrl]
+      properties:
+        id:
+          type: string
+        projectName:
+          type: string
+        status:
+          type: string
+          enum: [queued, running, success, failure, cancelled]
+        createdAt:
+          type: string
+          format: date-time
+        repositoryUrl:
+          type: ["string", "null"]
+        runUrl:
+          type: ["string", "null"]
+        artifactUrl:
+          type: ["string", "null"]
+        message:
+          type: ["string", "null"]
 
